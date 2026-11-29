@@ -1,5 +1,5 @@
 #define IDM_API static inline /* inline is required to avoid unused func warn */
-#define IDM_DEBUG_BUILD /* Requires since we use assert with side effects */
+#define IDM_DEBUG_BUILD /* Required since we use assert with side effects */
 #define IDIOM_IMPLEMENTATION
 #include "idiom.h"
 
@@ -75,12 +75,19 @@ static struct {
   int window_width, window_height;
   int disable_search_bar, disable_decorations;
 
+  float padding;
+  float spacing;
+  float row_gap;
+  float row_height;
+
   char raw_input[MAX_INPUT_BYTES];
   IDM_StringView entries[MAX_INPUT_ENTRIES];
   size_t entries_count;
   size_t selected_entry;
   char query[MAX_QUERY_LENGTH + 1];
   size_t query_length;
+
+  size_t match_scores[MAX_INPUT_ENTRIES];
 } g_state;
 
 /*
@@ -179,6 +186,20 @@ static IDM_ErrorCode parse_window_size_arg(const char *winstr)
 }
 
 /*
+** Computes the UI layout based on the parameters that can be modified by the
+** user (window width, height and font size)
+** This is done to try to render a user interface that is usable even with weird
+** values provided by the user.
+*/
+static void compute_ui_layout(void)
+{
+  g_state.padding    = g_state.window_width * 0.025f;
+  g_state.spacing    = g_state.font_size * 0.4f;
+  g_state.row_height = g_state.font_size * 1.5f;
+  g_state.row_gap    = g_state.spacing * 0.5f;
+}
+
+/*
 ** Sets up everything related to SDL, from initialization to font loading, it
 ** returns 1 on success and 0 on failure.
 ** Already reports the cause of the failure to stderr so the caller doesn't have
@@ -224,7 +245,7 @@ static int setup_sdl_context(void)
   }
 
   if (g_state.font_path) {
-    g_state.font = TTF_OpenFont(g_state.font_path, g_state.font_size);
+    g_state.font = TTF_OpenFont(g_state.font_path, (float)g_state.font_size);
   } else {
     /*
     ** If the user doesn't provide their own font, we load default font that is
@@ -233,7 +254,7 @@ static int setup_sdl_context(void)
     */
     SDL_IOStream *stream = SDL_IOFromConstMem(dejavu_sans_ttf_arr,
         DEJAVU_SANS_LEN);
-    g_state.font = TTF_OpenFontIO(stream, 1, g_state.font_size);
+    g_state.font = TTF_OpenFontIO(stream, 1, (float)g_state.font_size);
   }
 
   if (!g_state.font) {
@@ -302,7 +323,10 @@ static int handle_user_input(SDL_Event *event, int *chosen)
       g_state.selected_entry = IDM_MIN(g_state.selected_entry,
           g_state.entries_count - 1);
     } else if (k == SDLK_BACKSPACE && g_state.query_length > 0) {
-      g_state.query[--g_state.query_length] = '\0'; 
+      size_t i = g_state.query_length - 1; 
+      while (i > 0 && ((unsigned char)g_state.query[i] & 0xC0) == 0x80) { i--; }
+      g_state.query[i] = '\0';
+      g_state.query_length = i;
     } else if (k == SDLK_D) {
       if (SDL_GetModState() & (SDL_KMOD_LCTRL | SDL_KMOD_RCTRL)) {
         g_state.query_length = 0;
@@ -329,6 +353,18 @@ static int handle_user_input(SDL_Event *event, int *chosen)
 }
 
 /*
+** Calculates a match score for each entry against the current query string.
+** These scores are then going to be used for sorting the entries inside the
+** view in order to have an effective search via text.
+** TODO(andrea): check for the best fuzzy search algorithm that can also be typo
+** relisient. 
+*/
+static void compute_similarity_scores(void)
+{
+
+}
+
+/*
 ** Takes care of rendering the entire user interface, showing the (optional) box
 ** with the query string and all the visible entries.
 */
@@ -351,13 +387,22 @@ static void render_user_window(void)
   }
 
   for (size_t i = 0; i < g_state.entries_count; i++) {
+    float y_offset = (i + !g_state.disable_search_bar);
+    y_offset *= (g_state.row_height + g_state.row_gap); 
     IDM_StringView to_render = g_state.entries[i];
     if (g_state.selected_entry == i) { SET_C(g_state.sel_box_color); }
     else { SET_C(g_state.box_color); }
-    SDL_FRect box = { 10, 10 + (i + 1) * 20, g_state.window_width - 20, 22 };
+
+    SDL_FRect box;
+    box.x = g_state.padding;
+    box.y = g_state.spacing + g_state.padding + y_offset;
+    box.w = g_state.window_width - 2.0f * g_state.padding;
+    box.h = g_state.row_height;
+
     SDL_RenderFillRect(g_state.renderer, &box);
     IDM_ASSERT(TTF_SetTextString(text, to_render.data, to_render.size));
-    IDM_ASSERT(TTF_DrawRendererText(text, 10, 10 + (i + 1) * 20));
+    IDM_ASSERT(TTF_DrawRendererText(text, g_state.padding + 2,
+        box.y + (g_state.row_height - g_state.font_size) / 2));
   }
 
   TTF_DestroyText(text);
@@ -408,20 +453,30 @@ int main(int argc, const char **argv)
     return 1;
   }
 
+  compute_ui_layout();
   if (!setup_sdl_context()) { return 1; }
 
   get_input_from_stdin();
   if (g_state.entries_count == 0) { goto prog_end; }
 
+  /*
+  ** These seem to be needed on systems that use tiling window managers to get
+  ** them to focus the window right away so that the user can interact with it
+  ** without having to click with the mouse.
+  ** Tested only on macOS with aerospace so far.
+  ** I do not expect this to cause problems on other systems
+  */
   SDL_ShowWindow(g_state.window);
   SDL_RaiseWindow(g_state.window);
 
   if (!g_state.disable_search_bar) { SDL_StartTextInput(g_state.window); }
   while (!chosen) {
     SDL_Event event;
-    if (SDL_PollEvent(&event)) {
-      if (event.type == SDL_EVENT_QUIT) { break; }
-      if (!handle_user_input(&event, &chosen)) { break; }
+    while (SDL_PollEvent(&event)) {
+      size_t old_len = g_state.query_length;
+      if (event.type == SDL_EVENT_QUIT) { goto prog_end; }
+      if (!handle_user_input(&event, &chosen)) { goto prog_end; }
+      if (old_len != g_state.query_length) { compute_similarity_scores(); }
     }
     render_user_window();
     SDL_RenderPresent(g_state.renderer);
