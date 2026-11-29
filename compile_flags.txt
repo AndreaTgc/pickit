@@ -1,0 +1,7 @@
+-std=c11
+-Werror
+-Wall
+-pedantic
+-DPICKIT_NOT_COMPILING
+-I/opt/local/include/
+-L/opt/local/lib
