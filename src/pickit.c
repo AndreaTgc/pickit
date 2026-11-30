@@ -402,6 +402,11 @@ static int handle_user_input(SDL_Event *event, int *chosen)
 ** relisient. 
 */
 
+#define SCORE_EXACT_MATCH            (0)
+#define SCORE_PREFIX_MATCH           (10000)
+#define SCORE_SUBSTRING_MATCH        (20000)
+#define SCORE_FUZZY_MATCH            (30000)
+
 #define SIMILARITY_SWAP_COST         (1)
 #define SIMILARITY_SUBSTITUTION_COST (2)
 #define SIMILARITY_INSERTION_COST    (2)
@@ -426,14 +431,23 @@ static void compute_similarity_scores(void)
   if (qv.size == 0) { return; }
 
   for (size_t i = 0; i < g_state.entries_count; i++) {
-    size_t tmp;
-    err = idm_string_view_osa_score(g_state.entries[i], qv,
+    if (idm_string_view_equals(g_state.entries[i], qv)) {
+      g_state.similarity_scores[i] = SCORE_EXACT_MATCH;
+    } else if (idm_string_view_starts_with(g_state.entries[i], qv)) {
+      g_state.similarity_scores[i] = SCORE_PREFIX_MATCH;
+    } else {
+      size_t tmp;
+      err = idm_string_view_osa_score(g_state.entries[i], qv,
         SIMILARITY_INSERTION_COST, SIMILARITY_DELETION_COST,
         SIMILARITY_SUBSTITUTION_COST, SIMILARITY_SWAP_COST,
         row0, row1, row2, g_state.query_length + 1, &tmp); 
-
-    IDM_ASSERT(err == IDM_ERROR_NONE);
-    g_state.similarity_scores[i] = tmp;
+      IDM_ASSERT(err == IDM_ERROR_NONE);
+      if (idm_size_checked_add(SCORE_FUZZY_MATCH, tmp, &tmp) != IDM_ERROR_NONE) {
+        g_state.similarity_scores[i] = SIZE_MAX;
+      } else {
+        g_state.similarity_scores[i] = tmp;
+      }
+    }
   }
 
   for (size_t i = 1; i < g_state.entries_count; i++) {

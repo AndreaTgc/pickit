@@ -383,7 +383,7 @@ IDMDEF int idm_string_view_equals(IDM_StringView a, IDM_StringView b)
 
 IDMDEF int idm_string_view_starts_with(IDM_StringView a, IDM_StringView b)
 {
-  return a.size >= b.size && memcmp(a.data, b.data, a.size) == 0;
+  return a.size >= b.size && memcmp(a.data, b.data, b.size) == 0;
 }
 
 IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b)
