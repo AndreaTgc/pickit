@@ -117,7 +117,9 @@ IDMDEF IDM_ErrorCode idm_string_view_to_float(IDM_StringView sv, float *result);
 
 IDMDEF int idm_string_view_equals(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_starts_with(IDM_StringView a, IDM_StringView b);
+IDMDEF int idm_string_view_starts_with_ci(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b);
+IDMDEF int idm_string_view_ends_with_ci(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_contains(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_contains_ci(IDM_StringView a, IDM_StringView b);
 
@@ -148,8 +150,8 @@ IDMDEF IDM_ErrorCode idm_string_view_osa_score(IDM_StringView first,
 IDMDEF int idm_char_is_space(char c);
 IDMDEF int idm_char_is_digit(char c);
 IDMDEF int idm_char_to_digit(char c);
-IDMDEF int idm_char_to_lower(char c);
-IDMDEF int idm_char_to_upper(char c);
+IDMDEF char idm_char_to_lower(char c);
+IDMDEF char idm_char_to_upper(char c);
 
 /*
 ** getopt style flag argp. This can be used for parsing short form executable
@@ -180,7 +182,7 @@ struct IDM_ArgsParser {
 #define IDM_ARGS_PARSER_INIT(argc, argv) { 1, 1, '\0', NULL, argc, argv }
 
 IDMDEF IDM_ErrorCode idm_args_parser_get_next(IDM_ArgsParser *argp,
-                                              const char *spec);
+    const char *spec);
 
 #endif /* IDIOM_H */
 
@@ -386,26 +388,48 @@ IDMDEF int idm_string_view_starts_with(IDM_StringView a, IDM_StringView b)
   return a.size >= b.size && memcmp(a.data, b.data, b.size) == 0;
 }
 
+IDMDEF int idm_string_view_starts_with_ci(IDM_StringView a, IDM_StringView b)
+{
+  if (b.size > a.size) { return 0; }
+  for (size_t i = 0; i < b.size; i++) {
+    if (idm_char_to_lower(a.data[i]) != idm_char_to_lower(b.data[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b)
 {
   return a.size >= b.size &&
-         memcmp(a.data + a.size - b.size, b.data, a.size) == 0;
+         memcmp(a.data + a.size - b.size, b.data, b.size) == 0;
 }
 
-IDMDEF int idm_string_contains(IDM_StringView a, IDM_StringView b)
+IDMDEF int idm_string_view_ends_with_ci(IDM_StringView a, IDM_StringView b)
+{
+  if (b.size > a.size) { return 0; }
+  for (size_t i = 0; i < b.size; i++) {
+    char ca = a.data[a.size - b.size + i];
+    if (idm_char_to_lower(ca) != idm_char_to_lower(b.data[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+IDMDEF int idm_string_view_contains(IDM_StringView a, IDM_StringView b)
 {
   if (b.size > a.size) { return 0; }
   for (size_t i = 0; i < a.size - b.size; i++) {
-    
+    if (memcmp(a.data + i, b.data, b.size) == 0) { return 1; } 
   }
   return 0;
 }
 
-IDMDEF int idm_string_contains_ci(IDM_StringView a, IDM_StringView b)
+IDMDEF int idm_string_view_contains_ci(IDM_StringView a, IDM_StringView b)
 {
   if (b.size > a.size) { return 0; }
   for (size_t i = 0; i < a.size - b.size; i++) {
-    
   }
   return 0;
 }
@@ -502,8 +526,20 @@ IDMDEF int idm_char_to_digit(char c)
   return c - '0';
 }
 
+IDMDEF char idm_char_to_lower(char c)
+{
+  if (c >= 'A' && c <= 'Z') { return c - ('A' - 'a'); }
+  return c;
+}
+
+IDMDEF char idm_char_to_upper(char c)
+{
+  if (c >= 'a' && c <= 'z') { return c + ('A' - 'a'); }
+  return c;
+}
+
 IDMDEF IDM_ErrorCode idm_args_parser_get_next(IDM_ArgsParser *argp,
-                                              const char *spec)
+    const char *spec)
 {
   IDM_ASSERT(argp);
   IDM_ASSERT(spec);

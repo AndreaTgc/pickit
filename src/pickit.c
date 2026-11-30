@@ -404,7 +404,9 @@ static int handle_user_input(SDL_Event *event, int *chosen)
 
 #define SCORE_EXACT_MATCH            (0)
 #define SCORE_PREFIX_MATCH           (10000)
+#define SCORE_PREFIX_MATCH_CI        (15000)
 #define SCORE_SUBSTRING_MATCH        (20000)
+#define SCORE_SUBSTRING_MATCH_CI     (25000)
 #define SCORE_FUZZY_MATCH            (30000)
 
 #define SIMILARITY_SWAP_COST         (1)
@@ -435,6 +437,12 @@ static void compute_similarity_scores(void)
       g_state.similarity_scores[i] = SCORE_EXACT_MATCH;
     } else if (idm_string_view_starts_with(g_state.entries[i], qv)) {
       g_state.similarity_scores[i] = SCORE_PREFIX_MATCH;
+    } else if (idm_string_view_starts_with_ci(g_state.entries[i], qv)) {
+      g_state.similarity_scores[i] = SCORE_PREFIX_MATCH_CI;
+    } else if (idm_string_view_contains(g_state.entries[i], qv)) {
+      g_state.similarity_scores[i] = SCORE_SUBSTRING_MATCH;
+    } else if (idm_string_view_contains_ci(g_state.entries[i], qv)) {
+      g_state.similarity_scores[i] = SCORE_SUBSTRING_MATCH_CI;
     } else {
       size_t tmp;
       err = idm_string_view_osa_score(g_state.entries[i], qv,
