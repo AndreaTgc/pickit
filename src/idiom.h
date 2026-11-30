@@ -118,6 +118,25 @@ IDMDEF IDM_ErrorCode idm_string_view_to_float(IDM_StringView sv, float *result);
 IDMDEF int idm_string_view_equals(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_starts_with(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b);
+IDMDEF int idm_string_view_contains(IDM_StringView a, IDM_StringView b);
+IDMDEF int idm_string_view_contains_ci(IDM_StringView a, IDM_StringView b);
+
+/*
+** Optimal string alignment score, this function takes two string views and
+** computes a distance metrics for them. the lower the value the closer they are
+** in contents.
+** The costs should be tailored to the heuristics you value for your project and
+** the row0, row1, and row2 buffers should be of size of at least the length of
+** the second substring + 1 (pass their size (number of elements size_t, not
+** bytes) in the capacity parameter so that the function can check it.
+** Moreover, row0, row1 and row2 must NOT overlap otherwise the function will
+** return a wrong value.
+** In case of return value IDM_ERROR_NONE, the result is stored in *result;
+*/
+IDMDEF IDM_ErrorCode idm_string_view_osa_score(IDM_StringView first,
+    IDM_StringView second, size_t ins_cost, size_t del_cost, size_t sub_cost,
+    size_t swap_cost, size_t *row0, size_t *row1, size_t *row2, size_t capacity,
+    size_t *result); 
 
 /*
 ** This section contains some char related utilities that are supposed to be an
@@ -129,6 +148,8 @@ IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b);
 IDMDEF int idm_char_is_space(char c);
 IDMDEF int idm_char_is_digit(char c);
 IDMDEF int idm_char_to_digit(char c);
+IDMDEF int idm_char_to_lower(char c);
+IDMDEF int idm_char_to_upper(char c);
 
 /*
 ** getopt style flag argp. This can be used for parsing short form executable
@@ -369,6 +390,99 @@ IDMDEF int idm_string_view_ends_with(IDM_StringView a, IDM_StringView b)
 {
   return a.size >= b.size &&
          memcmp(a.data + a.size - b.size, b.data, a.size) == 0;
+}
+
+IDMDEF int idm_string_contains(IDM_StringView a, IDM_StringView b)
+{
+  if (b.size > a.size) { return 0; }
+  for (size_t i = 0; i < a.size - b.size; i++) {
+    
+  }
+  return 0;
+}
+
+IDMDEF int idm_string_contains_ci(IDM_StringView a, IDM_StringView b)
+{
+  if (b.size > a.size) { return 0; }
+  for (size_t i = 0; i < a.size - b.size; i++) {
+    
+  }
+  return 0;
+}
+
+IDMDEF IDM_ErrorCode idm_string_view_osa_score(IDM_StringView first,
+    IDM_StringView second, size_t ins_cost, size_t del_cost, size_t sub_cost,
+    size_t swap_cost, size_t *row0, size_t *row1, size_t *row2, size_t capacity,
+    size_t *result) 
+{
+  size_t tmp;
+  size_t required_capacity;
+  IDM_ErrorCode err_code = IDM_ERROR_NONE;
+
+  if (!row0 || !row1 || !row2 || !result) { return IDM_ERROR_INVALID_PARAM; }
+  if ((!first.data && first.size > 0) || (!second.data && second.size > 0)) {
+    return IDM_ERROR_INVALID_PARAM;
+  }
+
+  err_code = idm_size_checked_add(second.size, 1, &required_capacity);
+  if (err_code != IDM_ERROR_NONE || capacity < required_capacity) {
+    return IDM_ERROR_INVALID_PARAM;
+  }
+
+  for (size_t j = 0; j <= second.size; j++) {
+    err_code = idm_size_checked_mul(j, ins_cost, &row1[j]);
+    if (err_code != IDM_ERROR_NONE) { return err_code; }
+  }
+
+  for (size_t i = 0; i < first.size; i++) {
+    err_code = idm_size_checked_add(i, 1, &tmp);
+    if (err_code != IDM_ERROR_NONE) { return err_code; }
+
+    err_code = idm_size_checked_mul(tmp, del_cost, &row2[0]);
+    if (err_code != IDM_ERROR_NONE) { return err_code; }
+
+    for (size_t j = 0; j < second.size; j++) {
+
+      size_t cost = first.data[i] == second.data[j] ? 0 : sub_cost;
+      err_code = idm_size_checked_add(row1[j], cost, &row2[j + 1]);
+      if (err_code != IDM_ERROR_NONE) { return err_code; }
+
+      if (i > 0 && j > 0 && first.data[i - 1] == second.data[j] &&
+          first.data[i] == second.data[j - 1]) {
+
+        err_code = idm_size_checked_add(row0[j - 1], swap_cost, &tmp);
+        if (err_code == IDM_ERROR_NONE && tmp < row2[j + 1]) {
+          row2[j + 1] = tmp;
+        } else if (err_code != IDM_ERROR_NONE) {
+          return err_code;
+        }
+
+      }
+
+      err_code = idm_size_checked_add(row1[j + 1], del_cost, &tmp);
+      if (err_code == IDM_ERROR_NONE && tmp < row2[j + 1]) {
+        row2[j + 1] = tmp;
+      } else if (err_code != IDM_ERROR_NONE) {
+        return err_code;
+      }
+
+      err_code = idm_size_checked_add(row2[j], ins_cost, &tmp);
+      if (err_code == IDM_ERROR_NONE && tmp < row2[j + 1]) {
+        row2[j + 1] = tmp;
+      } else if (err_code != IDM_ERROR_NONE) {
+        return err_code;
+      }
+
+    }
+
+    size_t *swap = row0;
+    row0 = row1;
+    row1 = row2;
+    row2 = swap;
+  }
+
+  *result = row1[second.size];
+  return IDM_ERROR_NONE;
 }
 
 IDMDEF int idm_char_is_space(char c)

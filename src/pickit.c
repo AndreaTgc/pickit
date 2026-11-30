@@ -58,28 +58,61 @@
 ** set_default_g_state_values.
 */
 static struct {
+  /*
+  ** These fields are used by the SDL3 and SDL3_ttf libraries for rendering.
+  ** They take care of window handling and font rendering for the most part and
+  ** their lifetime lasts basically the entire program.
+  */
   SDL_Window *window;
   SDL_Renderer *renderer;
   TTF_TextEngine *text_eng;
-
   TTF_Font *font;
+
+  /*
+  ** These fields are used to gather the custom font provided by the user (this
+  ** is optional) and the font size that can be set with the CLI flag.
+  ** when font_path is NULL we load the default font.
+  */
   const char *font_path;
   size_t font_size;
 
+  /*
+  ** These fields hold the theme for the UI. Currently the theme is fixed and
+  ** set at startup.
+  ** TODO(andrea): allow custom themes via CLI (maybe -t <color>:<color>...)
+  */
   SDL_Color bg_color;
   SDL_Color text_color; 
   SDL_Color box_color;
   SDL_Color sel_box_color;
   SDL_Color accent_color;
 
+  /*
+  ** These are the first window parameters that can be overridden via the CLI
+  ** flags. We use these to compute the secondary ones that define the spacing
+  ** and other values that are meant to make the UI readable with many different
+  ** window size values
+  */
   int window_width, window_height;
   int disable_search_bar, disable_decorations;
 
+  /*
+  ** These are the values that we calculate starting from the ones above. The
+  ** calculation is currently fixed because it works for my use cases but maybe
+  ** in the future i'll allow for some CSS styling of some sort.
+  */
   float padding;
   float spacing;
   float row_gap;
   float row_height;
 
+  /*
+  ** We hold a fixed max amount of raw input that comes from stdin and split it
+  ** into multiple entries. These entries are then matched against the query in
+  ** order to perform the search.
+  ** The selected_entry is reset to 0 if the user has performed some changes to
+  ** the query (this way they always point to the "best" one)
+  */
   char raw_input[MAX_INPUT_BYTES];
   IDM_StringView entries[MAX_INPUT_ENTRIES];
   size_t entries_count;
@@ -87,7 +120,12 @@ static struct {
   char query[MAX_QUERY_LENGTH + 1];
   size_t query_length;
 
-  size_t match_scores[MAX_INPUT_ENTRIES];
+  /*
+  ** These values are computed based on the string similarity for each entry and
+  ** define the rendering order across the window (most similar at the top).
+  */
+  size_t similarity_scores[MAX_INPUT_ENTRIES];
+  size_t ordered_entries[MAX_INPUT_ENTRIES];
 } g_state;
 
 /*
@@ -140,6 +178,10 @@ static void set_default_g_state_values(void)
   g_state.box_color     = (SDL_Color) {  31,  28,  42, SDL_ALPHA_OPAQUE };
   g_state.sel_box_color = (SDL_Color) {  46,  42,  61, SDL_ALPHA_OPAQUE };
   g_state.accent_color  = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
+
+  for (size_t i = 0; i < MAX_INPUT_ENTRIES; i++) {
+    g_state.ordered_entries[i] = i;
+  }
 }
 
 /*
@@ -359,9 +401,54 @@ static int handle_user_input(SDL_Event *event, int *chosen)
 ** TODO(andrea): check for the best fuzzy search algorithm that can also be typo
 ** relisient. 
 */
+
+#define SIMILARITY_SWAP_COST         (1)
+#define SIMILARITY_SUBSTITUTION_COST (2)
+#define SIMILARITY_INSERTION_COST    (2)
+#define SIMILARITY_DELETION_COST     (2)
+
+#if SIMILARITY_INSERTION_COST != SIMILARITY_DELETION_COST
+  #error insertion and deletion cost must be equal for distance function
+#endif /* SIMILARITY_INSERTION_COST != SIMILARITY_DELETION_COST */
+
 static void compute_similarity_scores(void)
 {
+  size_t row0[MAX_QUERY_LENGTH + 1];  
+  size_t row1[MAX_QUERY_LENGTH + 1];  
+  size_t row2[MAX_QUERY_LENGTH + 1];  
+  IDM_ErrorCode err = IDM_ERROR_NONE;
+  IDM_StringView qv = { g_state.query, g_state.query_length };
 
+  for (size_t i = 0; i < g_state.entries_count; i++) {
+    g_state.ordered_entries[i] = i;
+  }
+
+  if (qv.size == 0) { return; }
+
+  for (size_t i = 0; i < g_state.entries_count; i++) {
+    size_t tmp;
+    err = idm_string_view_osa_score(g_state.entries[i], qv,
+        SIMILARITY_INSERTION_COST, SIMILARITY_DELETION_COST,
+        SIMILARITY_SUBSTITUTION_COST, SIMILARITY_SWAP_COST,
+        row0, row1, row2, g_state.query_length + 1, &tmp); 
+
+    IDM_ASSERT(err == IDM_ERROR_NONE);
+    g_state.similarity_scores[i] = tmp;
+  }
+
+  for (size_t i = 1; i < g_state.entries_count; i++) {
+    size_t key = g_state.ordered_entries[i];
+    size_t j = i;
+
+    while (j > 0 &&
+        g_state.similarity_scores[g_state.ordered_entries[j - 1]] >
+        g_state.similarity_scores[key]) {
+
+      g_state.ordered_entries[j] = g_state.ordered_entries[j - 1];
+      j--;
+    }
+    g_state.ordered_entries[j] = key;
+  }
 }
 
 /*
@@ -389,7 +476,7 @@ static void render_user_window(void)
   for (size_t i = 0; i < g_state.entries_count; i++) {
     float y_offset = (i + !g_state.disable_search_bar);
     y_offset *= (g_state.row_height + g_state.row_gap); 
-    IDM_StringView to_render = g_state.entries[i];
+    IDM_StringView to_render = g_state.entries[g_state.ordered_entries[i]];
     if (g_state.selected_entry == i) { SET_C(g_state.sel_box_color); }
     else { SET_C(g_state.box_color); }
 
@@ -476,7 +563,10 @@ int main(int argc, const char **argv)
       size_t old_len = g_state.query_length;
       if (event.type == SDL_EVENT_QUIT) { goto prog_end; }
       if (!handle_user_input(&event, &chosen)) { goto prog_end; }
-      if (old_len != g_state.query_length) { compute_similarity_scores(); }
+      if (old_len != g_state.query_length) {
+        g_state.selected_entry = 0;
+        compute_similarity_scores();
+      }
     }
     render_user_window();
     SDL_RenderPresent(g_state.renderer);
@@ -484,7 +574,8 @@ int main(int argc, const char **argv)
   if (!g_state.disable_search_bar) { SDL_StopTextInput(g_state.window); }
 
   if (chosen) {
-    IDM_StringView choice = g_state.entries[g_state.selected_entry];
+    size_t x = g_state.selected_entry;
+    IDM_StringView choice = g_state.entries[g_state.ordered_entries[x]];
     fprintf(stdout, "%.*s\n", (int)choice.size, choice.data);
   }
 

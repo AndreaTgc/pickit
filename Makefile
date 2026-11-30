@@ -21,6 +21,7 @@
 #   in the LICENSES folder.
 #
 ################################################################################
+CC     := gcc
 CFLAGS := -Wall -Werror -pedantic -O3 -lSDL3 -lSDL3_ttf
 INCDIR := /opt/local/include
 LIBDIR := /opt/local/lib
@@ -32,7 +33,7 @@ BINDIR := bin
 all: 
 	xxd -i < $(TTFDIR)/DejaVuSans.ttf > $(SRCDIR)/dejavu_font_bytes.inc
 	mkdir -p $(BINDIR) 
-	gcc $(SRCDIR)/pickit.c -I$(INCDIR) -L$(LIBDIR) $(CFLAGS) -o $(BINDIR)/$(BIN)
+	$(CC) $(SRCDIR)/pickit.c -I$(INCDIR) -L$(LIBDIR) $(CFLAGS) -o $(BINDIR)/$(BIN)
 
 clean:
 	rm -r $(BINDIR)
