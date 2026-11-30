@@ -540,7 +540,7 @@ int main(int argc, const char **argv)
       case 'f': g_state.font_path = argp.optarg; break;
       case 'd': g_state.disable_decorations = 1; break;
       case 'b': g_state.disable_search_bar  = 1; break;
-      case 'h': fputs(HELPSTR, stdout); return 1;
+      case 'h': fputs(HELPSTR, stdout); return 0;
       case 's':
         if ((error = parse_font_size_arg(argp.optarg)) != IDM_ERROR_NONE) {
           fprintf(stderr, "[pickit err] bad font size str %s\n", argp.optarg);
@@ -585,7 +585,7 @@ int main(int argc, const char **argv)
       size_t old_len = g_state.query_length;
       if (event.type == SDL_EVENT_QUIT) { goto prog_end; }
       if (!handle_user_input(&event, &chosen)) { goto prog_end; }
-      if (old_len != g_state.query_length) {
+      if (old_len != g_state.query_length && !g_state.disable_search_bar) {
         g_state.selected_entry = 0;
         compute_similarity_scores();
       }
