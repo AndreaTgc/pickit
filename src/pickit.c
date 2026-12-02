@@ -119,6 +119,7 @@ static struct {
   size_t selected_entry;
   char query[MAX_QUERY_LENGTH + 1];
   size_t query_length;
+  size_t scroll_offset;
 
   /*
   ** These values are computed based on the string similarity for each entry and
@@ -407,7 +408,7 @@ static int handle_user_input(SDL_Event *event, int *chosen)
 #define SCORE_PREFIX_MATCH_CI        (15000)
 #define SCORE_SUBSTRING_MATCH        (20000)
 #define SCORE_SUBSTRING_MATCH_CI     (25000)
-#define SCORE_FUZZY_MATCH            (30000)
+#define SCORE_FUZZY_MATCH            (50000)
 
 #define SIMILARITY_SWAP_COST         (1)
 #define SIMILARITY_SUBSTITUTION_COST (2)
@@ -444,17 +445,29 @@ static void compute_similarity_scores(void)
     } else if (idm_string_view_contains_ci(g_state.entries[i], qv)) {
       g_state.similarity_scores[i] = SCORE_SUBSTRING_MATCH_CI;
     } else {
-      size_t tmp;
+      size_t tmp, full, pre, best;
+      size_t minsize = IDM_MIN(qv.size, g_state.entries[i].size);
+      IDM_StringView qvclamp = { qv.data, minsize };
+      IDM_StringView enclamp = { g_state.entries[i].data, minsize };
+
+      g_state.similarity_scores[i] = 0;
+
       err = idm_string_view_osa_score(g_state.entries[i], qv,
         SIMILARITY_INSERTION_COST, SIMILARITY_DELETION_COST,
         SIMILARITY_SUBSTITUTION_COST, SIMILARITY_SWAP_COST,
-        row0, row1, row2, g_state.query_length + 1, &tmp); 
+        row0, row1, row2, g_state.query_length + 1, &full); 
       IDM_ASSERT(err == IDM_ERROR_NONE);
-      if (idm_size_checked_add(SCORE_FUZZY_MATCH, tmp, &tmp) != IDM_ERROR_NONE) {
-        g_state.similarity_scores[i] = SIZE_MAX;
-      } else {
-        g_state.similarity_scores[i] = tmp;
-      }
+
+      err = idm_string_view_osa_score(enclamp, qvclamp,
+        SIMILARITY_INSERTION_COST, SIMILARITY_DELETION_COST,
+        SIMILARITY_SUBSTITUTION_COST, SIMILARITY_SWAP_COST,
+        row0, row1, row2, g_state.query_length + 1, &pre);
+      IDM_ASSERT(err == IDM_ERROR_NONE);
+
+      best = IDM_MIN(full, pre) + SCORE_FUZZY_MATCH;
+      err = idm_size_checked_add(g_state.similarity_scores[i], best, &tmp);
+      if (err != IDM_ERROR_NONE) { g_state.similarity_scores[i] = SIZE_MAX; }
+      else { g_state.similarity_scores[i] = tmp; }
     }
   }
 
@@ -477,41 +490,187 @@ static void compute_similarity_scores(void)
 ** Takes care of rendering the entire user interface, showing the (optional) box
 ** with the query string and all the visible entries.
 */
+static size_t get_fitting_prefix(const char *str, size_t len, int max_width,
+    int ellipsis_width)
+{
+  size_t prefix = 0;
+
+  while (prefix < len) {
+    int width, height;
+    size_t next = prefix + 1;
+    while (next < len && ((unsigned char)str[next] & 0xC0) == 0x80) { next++; }
+    IDM_ASSERT(TTF_GetStringSize(g_state.font, str, next, &width, &height));
+    if (width + ellipsis_width > max_width) { break; }
+    prefix = next;
+  }
+
+  return prefix;
+}
+
 static void render_user_window(void)
 {
+  float padding = g_state.padding;
+  float row_step = g_state.row_height + g_state.row_gap;
+
   SET_C(g_state.bg_color);
   SDL_RenderClear(g_state.renderer);
 
-  const char *temp_query = idm_scratch_formatted_string("> %.*s",
-      (int)g_state.query_length ,g_state.query);
-
-  TTF_Text *text = TTF_CreateText(g_state.text_eng, g_state.font, temp_query,
-      strlen(temp_query));
-
+  TTF_Text *text = TTF_CreateText(g_state.text_eng, g_state.font, "", 0);
   IDM_ASSERT(text);
-  SET_TC(text, g_state.text_color);
 
   if (!g_state.disable_search_bar) {
-    IDM_ASSERT(TTF_DrawRendererText(text, 10, 10));
+    SDL_FRect search_box = {
+      padding,
+      padding,
+      g_state.window_width - 2.0f * padding,
+      g_state.row_height + g_state.spacing
+    };
+
+    SET_C(g_state.box_color);
+    SDL_RenderFillRect(g_state.renderer, &search_box);
+
+    const char *query = idm_scratch_formatted_string(
+        "> %.*s", (int)g_state.query_length, g_state.query);
+
+    IDM_ASSERT(TTF_SetTextString(text, query, strlen(query)));
+    SET_TC(text, g_state.text_color);
+
+    IDM_ASSERT(TTF_DrawRendererText(text,
+          search_box.x + g_state.spacing,
+          search_box.y +
+          (search_box.h - g_state.font_size) / 2.0f));
   }
 
-  for (size_t i = 0; i < g_state.entries_count; i++) {
-    float y_offset = (i + !g_state.disable_search_bar);
-    y_offset *= (g_state.row_height + g_state.row_gap); 
-    IDM_StringView to_render = g_state.entries[g_state.ordered_entries[i]];
-    if (g_state.selected_entry == i) { SET_C(g_state.sel_box_color); }
-    else { SET_C(g_state.box_color); }
+  float results_top = padding;
+  if (!g_state.disable_search_bar) {
+    results_top += g_state.row_height + g_state.spacing + g_state.row_gap;
+  }
 
-    SDL_FRect box;
-    box.x = g_state.padding;
-    box.y = g_state.spacing + g_state.padding + y_offset;
-    box.w = g_state.window_width - 2.0f * g_state.padding;
-    box.h = g_state.row_height;
+  float available_height =
+    g_state.window_height - results_top - padding;
+
+  size_t visible_rows = 1;
+  if (available_height >= g_state.row_height) {
+    visible_rows = (size_t)((available_height + g_state.row_gap) / row_step);
+  }
+
+  visible_rows = IDM_MIN(visible_rows, g_state.entries_count);
+
+  if (g_state.entries_count == 0) {
+    TTF_DestroyText(text);
+    return;
+  }
+
+  if (g_state.selected_entry < g_state.scroll_offset) {
+    g_state.scroll_offset = g_state.selected_entry;
+  } else if (g_state.selected_entry >=
+      g_state.scroll_offset + visible_rows) {
+    g_state.scroll_offset = g_state.selected_entry - visible_rows + 1;
+  }
+
+  size_t end = g_state.scroll_offset + visible_rows;
+  if (end > g_state.entries_count) {
+    end = g_state.entries_count;
+  }
+
+  const char *ellipsis = "...";
+  const size_t ellipsis_len = 3;
+
+  int ellipsis_width, ellipsis_height;
+  IDM_ASSERT(TTF_GetStringSize(g_state.font, ellipsis, ellipsis_len,
+        &ellipsis_width, &ellipsis_height));
+
+  for (size_t i = g_state.scroll_offset; i < end; i++) {
+    IDM_StringView entry = g_state.entries[g_state.ordered_entries[i]];
+
+    SDL_FRect box = {
+      padding,
+      results_top + (float)(i - g_state.scroll_offset) * row_step,
+      g_state.window_width - 2.0f * padding - 10.0f,
+      g_state.row_height
+    };
+
+    if (i == g_state.selected_entry) {
+      SET_C(g_state.sel_box_color);
+    } else {
+      SET_C(g_state.box_color);
+    }
 
     SDL_RenderFillRect(g_state.renderer, &box);
-    IDM_ASSERT(TTF_SetTextString(text, to_render.data, to_render.size));
-    IDM_ASSERT(TTF_DrawRendererText(text, g_state.padding + 2,
-        box.y + (g_state.row_height - g_state.font_size) / 2));
+
+    int text_width, text_height;
+    IDM_ASSERT(TTF_GetStringSize(g_state.font, entry.data, entry.size,
+          &text_width, &text_height));
+
+    int max_text_width =
+      (int)(box.w - 2.0f * g_state.spacing);
+
+    const char *display = entry.data;
+    size_t display_len = entry.size;
+    char truncated[MAX_INPUT_BYTES + sizeof("...")];
+
+    if (text_width > max_text_width) {
+      size_t prefix = get_fitting_prefix(
+          entry.data, entry.size, max_text_width, ellipsis_width);
+
+      memcpy(truncated, entry.data, prefix);
+      display_len = prefix;
+
+      if (max_text_width >= ellipsis_width) {
+        memcpy(truncated + display_len, ellipsis, ellipsis_len);
+        display_len += ellipsis_len;
+      }
+
+      truncated[display_len] = '\0';
+      display = truncated;
+    }
+
+    IDM_ASSERT(TTF_SetTextString(text, display, display_len));
+    SET_TC(text, g_state.text_color);
+
+    IDM_ASSERT(TTF_DrawRendererText(text,
+          box.x + g_state.spacing,
+          box.y + (box.h - g_state.font_size) / 2.0f));
+  }
+
+  if (g_state.entries_count > visible_rows) {
+    float bar_width = 4.0f;
+    float bar_x = g_state.window_width - padding - bar_width;
+    float bar_y = results_top;
+    float bar_height = g_state.window_height - results_top - padding;
+
+    SDL_FRect track = { bar_x, bar_y, bar_width, bar_height };
+
+    SET_C(g_state.box_color);
+    SDL_RenderFillRect(g_state.renderer, &track);
+
+    float thumb_height = bar_height *
+      ((float)visible_rows / (float)g_state.entries_count);
+
+    if (thumb_height < 12.0f) {
+      thumb_height = 12.0f;
+    }
+    if (thumb_height > bar_height) {
+      thumb_height = bar_height;
+    }
+
+    size_t max_scroll = g_state.entries_count - visible_rows;
+
+    float progress = max_scroll > 0
+      ? (float)g_state.scroll_offset / (float)max_scroll
+      : 0.0f;
+
+    float thumb_y = bar_y + progress * (bar_height - thumb_height);
+
+    SDL_FRect thumb = {
+      bar_x,
+      thumb_y,
+      bar_width,
+      thumb_height
+    };
+
+    SET_C(g_state.accent_color);
+    SDL_RenderFillRect(g_state.renderer, &thumb);
   }
 
   TTF_DestroyText(text);
@@ -587,6 +746,7 @@ int main(int argc, const char **argv)
       if (!handle_user_input(&event, &chosen)) { goto prog_end; }
       if (old_len != g_state.query_length && !g_state.disable_search_bar) {
         g_state.selected_entry = 0;
+        g_state.scroll_offset  = 0;
         compute_similarity_scores();
       }
     }

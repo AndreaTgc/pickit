@@ -420,7 +420,7 @@ IDMDEF int idm_string_view_ends_with_ci(IDM_StringView a, IDM_StringView b)
 IDMDEF int idm_string_view_contains(IDM_StringView a, IDM_StringView b)
 {
   if (b.size > a.size) { return 0; }
-  for (size_t i = 0; i < a.size - b.size; i++) {
+  for (size_t i = 0; i <= a.size - b.size; i++) {
     if (memcmp(a.data + i, b.data, b.size) == 0) { return 1; } 
   }
   return 0;
@@ -429,7 +429,16 @@ IDMDEF int idm_string_view_contains(IDM_StringView a, IDM_StringView b)
 IDMDEF int idm_string_view_contains_ci(IDM_StringView a, IDM_StringView b)
 {
   if (b.size > a.size) { return 0; }
-  for (size_t i = 0; i < a.size - b.size; i++) {
+  for (size_t i = 0; i <= a.size - b.size; i++) {
+    if (idm_char_to_lower(a.data[i]) == idm_char_to_lower(b.data[0])) {
+      size_t count = 0;
+      for (; count < b.size; count++) {
+        char la = idm_char_to_lower(a.data[i + count]);
+        char lb = idm_char_to_lower(b.data[count]);
+        if (la != lb) { break; }
+      }
+      if (count == b.size) { return 1; }
+    }
   }
   return 0;
 }
