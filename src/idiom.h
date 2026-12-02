@@ -40,6 +40,7 @@ IDMDEF void idm_assert_failure(const char *cond, const char *file, size_t line);
 #define IDM_ARRLEN(a) (sizeof(a) / sizeof(a[0]))
 #define IDM_MAX(a, b) ((a) > (b) ? (a) : (b))
 #define IDM_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define IDM_CLAMP(a, b, t) IDM_MAX(b, IDM_MIN(b, t))
 
 #if defined(__GNUC__) || defined(__clang__)
   #define IDM_PRINTF_LIKE_FUNC(fmt, a) __attribute__((format(printf, fmt, a)))

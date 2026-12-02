@@ -26,7 +26,7 @@
   "-w   expects a string of format <width>x<height> (integers > 0)\n"
 
 #ifndef MAX_INPUT_BYTES
-  #define MAX_INPUT_BYTES (8 * 1024)
+  #define MAX_INPUT_BYTES (64 * 1024)
 #endif /* MAX_INPUT_BYTES */
 
 #ifndef MAX_INPUT_ENTRIES 
@@ -86,6 +86,7 @@ static struct {
   SDL_Color box_color;
   SDL_Color sel_box_color;
   SDL_Color accent_color;
+  SDL_Color bar_color;
 
   /*
   ** These are the first window parameters that can be overridden via the CLI
@@ -179,6 +180,7 @@ static void set_default_g_state_values(void)
   g_state.box_color     = (SDL_Color) {  31,  28,  42, SDL_ALPHA_OPAQUE };
   g_state.sel_box_color = (SDL_Color) {  46,  42,  61, SDL_ALPHA_OPAQUE };
   g_state.accent_color  = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
+  g_state.bar_color     = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
 
   for (size_t i = 0; i < MAX_INPUT_ENTRIES; i++) {
     g_state.ordered_entries[i] = i;
@@ -340,6 +342,10 @@ static void get_input_from_stdin(void)
     if (to_add.size == 0) { continue; }
     if (g_state.entries_count == MAX_INPUT_ENTRIES) { break; }
     g_state.entries[g_state.entries_count++] = to_add;
+  }
+  
+  if (input_view.size > 0 && g_state.entries_count == MAX_INPUT_ENTRIES) {
+    g_state.bar_color = (SDL_Color) { 255, 0, 0, SDL_ALPHA_OPAQUE };
   }
 }
 
@@ -569,16 +575,11 @@ static void render_user_window(void)
   }
 
   size_t end = g_state.scroll_offset + visible_rows;
-  if (end > g_state.entries_count) {
-    end = g_state.entries_count;
-  }
-
-  const char *ellipsis = "...";
-  const size_t ellipsis_len = 3;
+  if (end > g_state.entries_count) { end = g_state.entries_count; }
 
   int ellipsis_width, ellipsis_height;
-  IDM_ASSERT(TTF_GetStringSize(g_state.font, ellipsis, ellipsis_len,
-        &ellipsis_width, &ellipsis_height));
+  IDM_ASSERT(TTF_GetStringSize(g_state.font, "...", 3, &ellipsis_width,
+        &ellipsis_height));
 
   for (size_t i = g_state.scroll_offset; i < end; i++) {
     IDM_StringView entry = g_state.entries[g_state.ordered_entries[i]];
@@ -590,35 +591,29 @@ static void render_user_window(void)
       g_state.row_height
     };
 
-    if (i == g_state.selected_entry) {
-      SET_C(g_state.sel_box_color);
-    } else {
-      SET_C(g_state.box_color);
-    }
-
+    if (i == g_state.selected_entry) { SET_C(g_state.sel_box_color); }
+    else { SET_C(g_state.box_color); }
     SDL_RenderFillRect(g_state.renderer, &box);
 
     int text_width, text_height;
     IDM_ASSERT(TTF_GetStringSize(g_state.font, entry.data, entry.size,
           &text_width, &text_height));
 
-    int max_text_width =
-      (int)(box.w - 2.0f * g_state.spacing);
-
+    int max_text_width = (int)(box.w - 2.0f * g_state.spacing);
     const char *display = entry.data;
     size_t display_len = entry.size;
     char truncated[MAX_INPUT_BYTES + sizeof("...")];
 
     if (text_width > max_text_width) {
-      size_t prefix = get_fitting_prefix(
-          entry.data, entry.size, max_text_width, ellipsis_width);
+      size_t prefix = get_fitting_prefix(entry.data, entry.size, max_text_width,
+          ellipsis_width);
 
       memcpy(truncated, entry.data, prefix);
       display_len = prefix;
 
       if (max_text_width >= ellipsis_width) {
-        memcpy(truncated + display_len, ellipsis, ellipsis_len);
-        display_len += ellipsis_len;
+        memcpy(truncated + display_len, "...", 3);
+        display_len += 3;
       }
 
       truncated[display_len] = '\0';
@@ -628,9 +623,8 @@ static void render_user_window(void)
     IDM_ASSERT(TTF_SetTextString(text, display, display_len));
     SET_TC(text, g_state.text_color);
 
-    IDM_ASSERT(TTF_DrawRendererText(text,
-          box.x + g_state.spacing,
-          box.y + (box.h - g_state.font_size) / 2.0f));
+    IDM_ASSERT(TTF_DrawRendererText(text, box.x + g_state.spacing,
+        box.y + (box.h - g_state.font_size) / 2.0f));
   }
 
   if (g_state.entries_count > visible_rows) {
@@ -647,29 +641,15 @@ static void render_user_window(void)
     float thumb_height = bar_height *
       ((float)visible_rows / (float)g_state.entries_count);
 
-    if (thumb_height < 12.0f) {
-      thumb_height = 12.0f;
-    }
-    if (thumb_height > bar_height) {
-      thumb_height = bar_height;
-    }
-
+    thumb_height = IDM_CLAMP(thumb_height, 12.0, bar_height);
     size_t max_scroll = g_state.entries_count - visible_rows;
-
     float progress = max_scroll > 0
       ? (float)g_state.scroll_offset / (float)max_scroll
       : 0.0f;
 
     float thumb_y = bar_y + progress * (bar_height - thumb_height);
-
-    SDL_FRect thumb = {
-      bar_x,
-      thumb_y,
-      bar_width,
-      thumb_height
-    };
-
-    SET_C(g_state.accent_color);
+    SDL_FRect thumb = { bar_x, thumb_y, bar_width, thumb_height };
+    SET_C(g_state.bar_color);
     SDL_RenderFillRect(g_state.renderer, &thumb);
   }
 
