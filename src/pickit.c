@@ -535,14 +535,13 @@ static void render_user_window(void)
     SET_C(g_state.box_color);
     SDL_RenderFillRect(g_state.renderer, &search_box);
 
-    const char *query = idm_scratch_formatted_string(
-        "> %.*s", (int)g_state.query_length, g_state.query);
+    const char *query = idm_scratch_formatted_string("> %.*s",
+        (int)g_state.query_length, g_state.query);
 
     IDM_ASSERT(TTF_SetTextString(text, query, strlen(query)));
     SET_TC(text, g_state.text_color);
 
-    IDM_ASSERT(TTF_DrawRendererText(text,
-          search_box.x + g_state.spacing,
+    IDM_ASSERT(TTF_DrawRendererText(text, search_box.x + g_state.spacing,
           search_box.y +
           (search_box.h - g_state.font_size) / 2.0f));
   }
@@ -552,20 +551,17 @@ static void render_user_window(void)
     results_top += g_state.row_height + g_state.spacing + g_state.row_gap;
   }
 
-  float available_height =
-    g_state.window_height - results_top - padding;
+  float available_height = g_state.window_height - results_top - padding;
 
   size_t visible_rows = 1;
   if (available_height >= g_state.row_height) {
     visible_rows = (size_t)((available_height + g_state.row_gap) / row_step);
   }
 
+  int scrollbar_needed = g_state.entries_count > visible_rows;
   visible_rows = IDM_MIN(visible_rows, g_state.entries_count);
 
-  if (g_state.entries_count == 0) {
-    TTF_DestroyText(text);
-    return;
-  }
+  if (g_state.entries_count == 0) { TTF_DestroyText(text); return; }
 
   if (g_state.selected_entry < g_state.scroll_offset) {
     g_state.scroll_offset = g_state.selected_entry;
@@ -587,9 +583,11 @@ static void render_user_window(void)
     SDL_FRect box = {
       padding,
       results_top + (float)(i - g_state.scroll_offset) * row_step,
-      g_state.window_width - 2.0f * padding - 10.0f,
+      g_state.window_width - 2.0f * padding,
       g_state.row_height
     };
+
+    if (scrollbar_needed) { box.w -= 10.f; }
 
     if (i == g_state.selected_entry) { SET_C(g_state.sel_box_color); }
     else { SET_C(g_state.box_color); }
