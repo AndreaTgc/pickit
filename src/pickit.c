@@ -87,6 +87,7 @@ static struct {
   SDL_Color sel_box_color;
   SDL_Color accent_color;
   SDL_Color bar_color;
+  SDL_Color border_color;
 
   /*
   ** These are the first window parameters that can be overridden via the CLI
@@ -181,6 +182,7 @@ static void set_default_g_state_values(void)
   g_state.sel_box_color = (SDL_Color) {  46,  42,  61, SDL_ALPHA_OPAQUE };
   g_state.accent_color  = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
   g_state.bar_color     = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
+  g_state.border_color  = (SDL_Color) { 240, 163,  94, SDL_ALPHA_OPAQUE };
 
   for (size_t i = 0; i < MAX_INPUT_ENTRIES; i++) {
     g_state.ordered_entries[i] = i;
@@ -520,6 +522,19 @@ static void render_user_window(void)
 
   SET_C(g_state.bg_color);
   SDL_RenderClear(g_state.renderer);
+
+  {
+    SDL_FRect l = { 0, 0, 2, g_state.window_height };
+    SDL_FRect r = { g_state.window_width - 2, 0, 2, g_state.window_height };
+    SDL_FRect b = { 0, g_state.window_height - 2, g_state.window_width, 2 };
+    SDL_FRect t = { 0, 0, g_state.window_width, 2 };
+
+    SET_C(g_state.border_color);
+    SDL_RenderFillRect(g_state.renderer, &b);
+    SDL_RenderFillRect(g_state.renderer, &t);
+    SDL_RenderFillRect(g_state.renderer, &l);
+    SDL_RenderFillRect(g_state.renderer, &r);
+  }
 
   TTF_Text *text = TTF_CreateText(g_state.text_eng, g_state.font, "", 0);
   IDM_ASSERT(text);
